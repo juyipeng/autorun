@@ -207,7 +207,10 @@ def check_min_runs(profile: Profile, plan_root: Path | str | None) -> str | None
     detail = f"{len(profile.weeks)} 周 × {len(profile.weekdays)} 天 = {profile.run_count} 场"
     if distance_km:
         detail += f"，约 {profile.run_count * distance_km:.1f} km"
-    return f"{detail}，总长度小于 80 公里（至少需要 {MIN_RUNS} 场）"
+    return (
+        f"{detail}，总长度小于 80 公里（至少需要 {MIN_RUNS} 场）"
+        "；只想补跑其中几周的话，用命令行 python main.py --weeks 3,4（不受此限制）"
+    )
 
 
 __all__ = [

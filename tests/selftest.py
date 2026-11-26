@@ -772,7 +772,7 @@ def test_cli_dry_run():
     output = buffer.getvalue()
     assert code == 0, code
     assert "20 场" in output, output[-800:]
-    assert "2026-03-02" in output, output[-800:]
+    assert "2026-09-14" in output, output[-800:]
     assert "未启动模拟器" in output
 
 
