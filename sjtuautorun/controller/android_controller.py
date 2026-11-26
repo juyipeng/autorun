@@ -10,7 +10,9 @@
 
 from __future__ import annotations
 
+import re
 import time
+from dataclasses import dataclass
 
 import numpy as np
 from airtest.core.android.android import Android
@@ -19,6 +21,71 @@ from ..utils.api_image import convert_position, relative_to_absolute
 
 #: 逻辑坐标系的尺寸（所有点击/滑动坐标都以它为基准）
 LOGICAL_SIZE = (960, 540)
+
+#: 界面树文件放这里（uiautomator 需要可写路径）
+_UI_DUMP_PATH = "/data/local/tmp/autorun_ui.xml"
+_UI_DUMP_CMD = (
+    f"uiautomator dump {_UI_DUMP_PATH} >/dev/null 2>&1; cat {_UI_DUMP_PATH}"
+)
+
+_NODE_RE = re.compile(r"<node\b[^>]*>")
+_ATTR_RE = re.compile(r'([\w-]+)="([^"]*)"')
+
+
+@dataclass(frozen=True)
+class UiNode:
+    """界面树里的一个节点（坐标是真实像素）。"""
+
+    resource_id: str
+    class_name: str
+    text: str
+    bounds: tuple[int, int, int, int]
+    clickable: bool
+
+    @property
+    def short_id(self) -> str:
+        """``edu.sjtu...:id/btnStart`` -> ``btnStart``"""
+        return self.resource_id.rsplit("/", 1)[-1]
+
+    @property
+    def center(self) -> tuple[int, int]:
+        left, top, right, bottom = self.bounds
+        return (left + right) // 2, (top + bottom) // 2
+
+    @property
+    def visible(self) -> bool:
+        left, top, right, bottom = self.bounds
+        return right > left and bottom > top
+
+
+def parse_ui_nodes(xml: str | None) -> list[UiNode]:
+    """从 ``uiautomator dump`` 的 XML 里解析出节点列表。
+
+    用正则而不是 XML 解析器：界面树里偶尔有非法字符/未转义实体，
+    ``xml.etree`` 会直接抛异常，而这里只关心 id / bounds / text。
+    """
+    if not xml:
+        return []
+
+    nodes: list[UiNode] = []
+    for tag in _NODE_RE.findall(xml):
+        attrs = dict(_ATTR_RE.findall(tag))
+        bounds_match = re.match(
+            r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", attrs.get("bounds", "")
+        )
+        if not bounds_match:
+            continue
+        left, top, right, bottom = (int(value) for value in bounds_match.groups())
+        nodes.append(
+            UiNode(
+                resource_id=attrs.get("resource-id", ""),
+                class_name=attrs.get("class", ""),
+                text=attrs.get("text", ""),
+                bounds=(left, top, right, bottom),
+                clickable=attrs.get("clickable") == "true",
+            )
+        )
+    return nodes
 
 
 class AndroidController:
@@ -99,6 +166,29 @@ class AndroidController:
         """获取前台窗口信息。"""
         return self.shell_try("dumpsys window | grep mCurrentFocus")
 
+    # ------------------------------------------------------------------ 界面树
+
+    def dump_ui(self) -> str:
+        """导出当前界面的视图树 XML（失败返回空字符串）。"""
+        return self.shell_try(_UI_DUMP_CMD)
+
+    def ui_nodes(self) -> list[UiNode]:
+        """当前界面的所有视图节点。
+
+        比截图匹配可靠：不依赖渲染是否已刷新、也不怕按钮样式改版。
+        缺点是慢（约 1 秒/次），所以只用在关键判断上。
+        """
+        return parse_ui_nodes(self.dump_ui())
+
+    def find_node(self, id_suffix: str, nodes: list[UiNode] | None = None) -> UiNode | None:
+        """按 resource-id 后缀查找节点，例如 ``btnStart``。"""
+        if nodes is None:
+            nodes = self.ui_nodes()
+        for node in nodes:
+            if node.resource_id and node.short_id == id_suffix and node.visible:
+                return node
+        return None
+
     # ------------------------------------------------------------------ 手势
 
     @staticmethod
@@ -152,4 +242,4 @@ class AndroidController:
         self.swipe(x, y, x, y, duration=duration, delay=delay)
 
 
-__all__ = ["AndroidController", "LOGICAL_SIZE"]
+__all__ = ["AndroidController", "LOGICAL_SIZE", "UiNode", "parse_ui_nodes"]

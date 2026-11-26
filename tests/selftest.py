@@ -762,6 +762,33 @@ def test_console_progress_live():
     assert text.rstrip().endswith("完成"), text[-80:]
 
 
+@check("界面树解析：从 uiautomator XML 提取控件与中心坐标")
+def test_parse_ui_nodes():
+    from sjtuautorun.controller.android_controller import parse_ui_nodes
+
+    xml = (
+        '<hierarchy rotation="0">'
+        '<node index="0" text="" resource-id="edu.sjtu.infoplus.taskcenter:id/btnStart" '
+        'class="android.widget.ImageButton" clickable="true" bounds="[402,1482][678,1758]" />'
+        '<node index="1" text="好的" resource-id="edu.sjtu.infoplus.taskcenter:id/tv_confirm" '
+        'class="android.widget.TextView" clickable="true" bounds="[108,1329][971,1503]" />'
+        '<node index="2" text="" resource-id="" class="android.view.View" bounds="bad" />'
+        "</hierarchy>"
+    )
+    nodes = parse_ui_nodes(xml)
+    assert len(nodes) == 2, nodes
+
+    start = next(node for node in nodes if node.short_id == "btnStart")
+    assert start.center == (540, 1620), start.center
+    assert start.clickable and start.visible
+
+    confirm = next(node for node in nodes if node.short_id == "tv_confirm")
+    assert confirm.text == "好的"
+
+    assert parse_ui_nodes("") == []
+    assert parse_ui_nodes(None) == []
+
+
 @check("命令行：--dry-run 输出时间表并返回 0")
 def test_cli_dry_run():
     from autorun_app import cli

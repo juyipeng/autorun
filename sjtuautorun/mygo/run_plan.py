@@ -53,11 +53,19 @@ def _as_number_pair(value, field: str, *, require_ordered: bool = False) -> tupl
 class RunPlan:
     """按计划文件在模拟器里「跑」出指定距离。"""
 
+    #: 「开始跑步」按钮的控件 id（交我办 3.4.3 的 RunningAct）
+    START_BUTTON_ID = "btnStart"
+    #: 交我办自带弹窗的确认按钮 id
+    DIALOG_CONFIRM_ID = "tv_confirm"
+    #: 等待「开始跑步」按钮出现的上限（秒）
+    START_BUTTON_TIMEOUT = 60
+
     def __init__(self, timer, on_progress=None):
         self.timer = timer
         self.config = timer.config
         self.logger = timer.logger
         self.on_progress = on_progress
+        self._start_position = None
         self.plan_name = getattr(self.config, "plan", None)
         self.plan_args = self._load_plan_args()
         self._validate_plan_args()
@@ -147,9 +155,22 @@ class RunPlan:
 
     # ------------------------------------------------------------- 主流程
 
-    def start_run(self) -> bool:
-        """执行一次完整跑步：定位 -> 处理权限 -> 开始 -> 跑 -> 结束。"""
+    def prepare(self) -> None:
+        """准备好开跑：移到起点，等「开始跑步」按钮出现。
+
+        ⚠️ 这一步必须在**修改模拟器时间之前**完成。实测：把时间改成过去某一天
+        之后再进入跑步页，交我办不会再放出「开始跑步」按钮（H5 那层的校验过不去）；
+        而先用真实时间把按钮等出来、再改时间，按钮会一直保留。
+        """
         self._move_to(self.points[0])
+        self._start_position = self._wait_start_button()
+        if self._start_position is None:
+            raise RunStartError("找不到「开始跑步」按钮")
+
+    def start_run(self) -> bool:
+        """执行一次完整跑步：点开始 -> 跑 -> 结束。"""
+        if getattr(self, "_start_position", None) is None:
+            self.prepare()
         self._press_start_button()
         self.run()
         return self.end_run()
@@ -159,24 +180,54 @@ class RunPlan:
         self.timer.change_location(point[0], point[1])
 
     def _press_start_button(self) -> None:
-        """处理开跑前的权限弹窗，并点击「开始跑步」。"""
-        position = self._wait_start_button()
-        if position is None:
-            raise RunStartError("找不到「开始跑步」按钮")
-        self.timer.click(*position)
+        """点掉开跑前的权限弹窗，再点「开始跑步」。
 
-        # 点击后可能出现倒计时/定位权限等弹窗，等「暂停」按钮出现即视为已开跑
-        if self._wait_running(timeout=20) is None:
-            raise RunStartError("点击「开始跑步」后没有进入跑步界面")
-        self.logger.info("已开始跑步")
+        注意：交我办的跑步页加载后会先弹「权限申请」（要连点 2~3 次「好的」），
+        之后「开始跑步」按钮才会出现；点了按钮也可能因为倒计时/定位权限再弹一次。
+        所以这里「找到按钮 → 点 → 确认进入跑步中」最多重试 3 轮。
+        """
+        for attempt in range(1, 4):
+            position = getattr(self, "_start_position", None) or self._wait_start_button()
+            if position is None:
+                raise RunStartError("找不到「开始跑步」按钮")
+            self.timer.click(*position)
+
+            if self._wait_running(timeout=25) is not None:
+                self.logger.info("已开始跑步")
+                return
+            self.logger.warning(f"点了「开始跑步」但还没进入跑步界面（第 {attempt}/3 次），重试")
+            self._start_position = None
+        raise RunStartError("点击「开始跑步」后没有进入跑步界面")
 
     def _wait_start_button(self):
-        """等待「开始跑步」按钮，期间顺手点掉各种权限/提示弹窗。"""
-        for _ in range(10):
+        """等「开始跑步」按钮出现，期间不断点掉权限/提示弹窗。
+
+        两种找法并用：
+
+        * **界面树**（``btnStart`` / ``tv_confirm``）：最可靠。不依赖渲染是否已刷新，
+          按钮改版也能认出来；
+        * **图像模板**：界面树不可用时兜底（不同版本、或系统不允许 dump）。
+        """
+        deadline = time.time() + self.START_BUTTON_TIMEOUT
+        while time.time() < deadline:
+            nodes = self.timer.ui_nodes()
+            if nodes:
+                confirm = self.timer.find_node_center(self.DIALOG_CONFIRM_ID, nodes)
+                if confirm is not None:
+                    self.logger.debug("点掉弹窗（界面树 tv_confirm）")
+                    self.timer.click(*confirm)
+                    time.sleep(0.5)
+                    continue
+
+                start = self.timer.find_node_center(self.START_BUTTON_ID, nodes)
+                if start is not None:
+                    return start
+
             if self.timer.confirm(timeout=0.5):
-                self.logger.debug("已点击一个确认弹窗")
+                self.logger.debug("点掉弹窗（图标匹配）")
                 continue
-            position = self.timer.wait_image(IMG.run_image[1], timeout=1)
+
+            position = self.timer.wait_image(IMG.run_image[1], timeout=0.5)
             if position is not None:
                 return position
         return None

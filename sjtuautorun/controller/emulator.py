@@ -178,6 +178,20 @@ class Emulator:
             return None
         return convert_position(position[0], position[1], self.resolution, mode="this_to_960")
 
+    # ------------------------------------------------------------- 界面树
+
+    def ui_nodes(self):
+        """当前界面的视图节点列表（比截图匹配可靠，但慢，约 1 秒）。"""
+        return self.Android.ui_nodes()
+
+    def find_node_center(self, id_suffix: str, nodes=None):
+        """按 resource-id 后缀找控件，返回其中心的逻辑坐标；找不到返回 None。"""
+        node = self.Android.find_node(id_suffix, nodes)
+        if node is None:
+            return None
+        pixel_x, pixel_y = node.center
+        return convert_position(pixel_x, pixel_y, self.resolution, mode="this_to_960")
+
     def get_image_position(self, image, need_screen_shot: int = 1, confidence: float = 0.85, this_methods=None):
         """在一张或多张模板中查找，返回第一个命中的逻辑坐标；未命中返回 None。"""
         if this_methods is None:

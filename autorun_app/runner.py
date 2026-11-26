@@ -102,27 +102,12 @@ def _run_one(
     if clock.sync_to_host() is False:
         console.warn("模拟器时间没能恢复为当前时间，仍继续尝试")
 
-    # 2) 启动/连接模拟器并打开交我办
+    # 2) 用**真实时间**启动模拟器并打开交我办
     console.step("启动（或复用）模拟器、打开交我办，这一步通常要 20~60 秒")
     started = time.time()
     timer = runtime.start_timer()
     console.ok(f"交我办已就绪（用时 {format_clock(time.time() - started)}）")
 
-    # 3) 修改模拟器时间
-    console.step(f"把模拟器时间改成 {slot.moment:%Y-%m-%d %H:%M}")
-    started = time.time()
-    status = clock.set_datetime(slot.moment)
-    if status is False:
-        raise ClockError(f"设置 {slot.label()} 失败")
-    if status is None:
-        console.warn("无法确认模拟器时间是否设置成功，继续本场")
-    else:
-        console.ok(
-            f"模拟器时间 → {slot.moment:%Y-%m-%d %H:%M}（用时 {format_clock(time.time() - started)}）"
-        )
-
-    # 4) 跑步（带进度条）
-    console.step("点击「开始跑步」并等待进入跑步界面")
     progress = console.progress("跑步中", distance, unit=" m")
     announced = {"done": False}
 
@@ -134,6 +119,33 @@ def _run_one(
 
     plan = RunPlan(timer, on_progress=on_progress)
 
+    # 3) 真实时间下先把「开始跑步」按钮等出来（期间点掉权限弹窗）
+    #    顺序很关键：先改时间会导致按钮再也不出现，详见 RunPlan.prepare 的说明
+    console.step("进入跑步页、点掉权限弹窗，等「开始跑步」按钮出现")
+    started = time.time()
+    try:
+        plan.prepare()
+    except BaseException:
+        progress.abort()
+        raise
+    console.ok(f"「开始跑步」按钮已就绪（用时 {format_clock(time.time() - started)}）")
+
+    # 4) 把模拟器时间改成这一场的日期
+    console.step(f"把模拟器时间改成 {slot.moment:%Y-%m-%d %H:%M}")
+    started = time.time()
+    status = clock.set_datetime(slot.moment)
+    if status is False:
+        progress.abort()
+        raise ClockError(f"设置 {slot.label()} 失败")
+    if status is None:
+        console.warn("无法确认模拟器时间是否设置成功，继续本场")
+    else:
+        console.ok(
+            f"模拟器时间 → {slot.moment:%Y-%m-%d %H:%M}（用时 {format_clock(time.time() - started)}）"
+        )
+
+    # 5) 点开始 -> 跑 -> 结束
+    console.step("点击「开始跑步」并等待进入跑步界面")
     try:
         plan.start_run()
     except BaseException:
