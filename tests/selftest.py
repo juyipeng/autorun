@@ -789,6 +789,42 @@ def test_parse_ui_nodes():
     assert parse_ui_nodes(None) == []
 
 
+@check("上传结果判定：从 logcat 区分成功 / 证书失败")
+def test_upload_status():
+    from sjtuautorun.mygo.run_plan import RunPlan
+
+    class FakeShellTimer:
+        def __init__(self, text):
+            self.text = text
+
+        def shell_try(self, cmd, default=""):
+            return self.text
+
+    def make_plan(text):
+        plan = object.__new__(RunPlan)  # 只测这一个方法，绕开 __init__
+        plan.timer = FakeShellTimer(text)
+        plan.logger = NullLogger()
+        return plan
+
+    ok_text = (
+        "09-14 10:31:09.287 1 1 I okhttp.OkHttpClient: --> POST "
+        "https://pe.sjtu.edu.cn/api/running/result/upload (10650-byte body)\n"
+        "09-14 10:31:09.500 1 1 I okhttp.OkHttpClient: <-- 200 "
+        "https://pe.sjtu.edu.cn/api/running/result/upload (173ms, 42-byte body)\n"
+    )
+    assert make_plan(ok_text)._upload_succeeded() is True
+
+    fail_text = (
+        "09-14 10:31:09.287 1 1 I okhttp.OkHttpClient: --> POST "
+        "https://pe.sjtu.edu.cn/api/running/result/upload (10650-byte body)\n"
+        "09-14 10:31:09.309 1 1 I okhttp.OkHttpClient: <-- HTTP FAILED: "
+        "javax.net.ssl.SSLHandshakeException: Chain validation failed\n"
+    )
+    assert make_plan(fail_text)._upload_succeeded() is False
+
+    assert make_plan("")._upload_succeeded() is None
+
+
 @check("命令行：--dry-run 输出时间表并返回 0")
 def test_cli_dry_run():
     from autorun_app import cli

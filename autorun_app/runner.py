@@ -117,7 +117,21 @@ def _run_one(
             announced["done"] = True
             console.step("距离已达标，正在结束跑步并上传记录…")
 
-    plan = RunPlan(timer, on_progress=on_progress)
+    def restore_time_after_run() -> None:
+        """长按结束之后立刻执行：把模拟器时间恢复成真实时间。
+
+        结束动作一完成，客户端就会 POST 记录到 ``/api/running/result/upload``；
+        模拟器时间还停在「过去的那一天」时，这个 HTTPS 请求会因为证书时间校验
+        失败（``timestamp check failed``）而必然失败。
+        """
+        console.blank()
+        console.step("跑步已结束，先把模拟器时间恢复成真实时间（否则上传会失败）")
+        if clock.sync_to_host() is False:
+            console.warn("恢复模拟器时间失败，这次上传可能失败")
+        else:
+            console.ok("模拟器时间已恢复")
+
+    plan = RunPlan(timer, on_progress=on_progress, on_ended=restore_time_after_run)
 
     # 3) 真实时间下先把「开始跑步」按钮等出来（期间点掉权限弹窗）
     #    顺序很关键：先改时间会导致按钮再也不出现，详见 RunPlan.prepare 的说明
@@ -144,7 +158,7 @@ def _run_one(
             f"模拟器时间 → {slot.moment:%Y-%m-%d %H:%M}（用时 {format_clock(time.time() - started)}）"
         )
 
-    # 5) 点开始 -> 跑 -> 结束
+    # 5) 点开始 -> 跑 -> 结束（结束时会先恢复真实时间再上传）
     console.step("点击「开始跑步」并等待进入跑步界面")
     try:
         plan.start_run()
@@ -152,6 +166,16 @@ def _run_one(
         progress.abort()
         raise
     progress.close("完成")
+
+    if plan.upload_ok is True:
+        console.ok("跑步记录已上传到学校系统")
+    elif plan.upload_ok is False:
+        console.warn(
+            "上传失败：请打开交我办 → 智慧体育 → 运动健康 → 跑步记录，手动补传这一条"
+        )
+    else:
+        console.warn("没能确认上传结果；如果记录列表里没有这一场，请手动补传")
+
     return plan.distance
 
 

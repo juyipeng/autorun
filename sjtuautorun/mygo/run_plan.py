@@ -59,13 +59,21 @@ class RunPlan:
     DIALOG_CONFIRM_ID = "tv_confirm"
     #: 等待「开始跑步」按钮出现的上限（秒）
     START_BUTTON_TIMEOUT = 60
+    #: 上传失败时界面上可能出现的按钮/提示文案
+    UPLOAD_RETRY_TEXTS = ("重新上传", "重新提交", "再次上传", "重试")
+    #: 上传记录的接口路径（用来从 logcat 判断成功与否）
+    UPLOAD_API = "api/running/result/upload"
 
-    def __init__(self, timer, on_progress=None):
+    def __init__(self, timer, on_progress=None, on_ended=None):
         self.timer = timer
         self.config = timer.config
         self.logger = timer.logger
         self.on_progress = on_progress
+        #: 长按结束之后立刻调用（用来把模拟器时间恢复成真实时间）
+        self.on_ended = on_ended
         self._start_position = None
+        #: 上传结果：True 成功 / False 失败 / None 未知
+        self.upload_ok: bool | None = None
         self.plan_name = getattr(self.config, "plan", None)
         self.plan_args = self._load_plan_args()
         self._validate_plan_args()
@@ -335,22 +343,44 @@ class RunPlan:
     # ------------------------------------------------------------- 结束
 
     def end_run(self) -> bool:
-        """暂停 -> 长按结束 -> 处理确认弹窗 -> （可选）关闭模拟器。"""
+        """暂停 -> 长按结束 -> **立刻恢复真实时间** -> 处理上传弹窗 ->（可选）关闭模拟器。
+
+        为什么要在长按结束之后马上恢复时间：结束动作完成后，客户端会
+        ``POST https://pe.sjtu.edu.cn/api/running/result/upload`` 上传记录，
+        此时模拟器时间还停在「过去的那一天」的话，这个 HTTPS 请求会因为
+        ``timestamp check failed``（证书时间校验）而必然失败，界面上就是
+        「上传失败」、跑步页随后也点不动了。
+        """
         position = self.timer.wait_image(IMG.run_image[2], timeout=10)
         if position is None:
             self.logger.warning("没有找到暂停按钮，跳过自动结束流程")
             return False
         self.timer.click(*position)
 
-        position = self.timer.wait_image(IMG.run_image[4], timeout=10)
+        position = self.timer.wait_image(IMG.run_image[4], timeout=15)
         if position is None:
             self.logger.warning("没有找到结束按钮，跳过自动结束流程")
             return False
-        self.timer.long_tap(position[0], position[1], duration=5)
 
-        for _ in range(10):
-            if not self.timer.confirm(timeout=5):
-                break
+        # 清一下 logcat，方便结束之后靠日志判断上传到底成没成
+        self.timer.shell_try("logcat -c")
+        self.timer.long_tap(position[0], position[1], duration=5)
+        self.logger.info("已按下「长按结束」，立刻恢复真实时间")
+
+        self._restore_real_time()
+
+        # 「确认 / 上传数据 / 完成」等弹窗
+        self._dismiss_dialogs(rounds=10)
+
+        # 上传失败时界面会出现「重新上传 / 重试」之类，点它再确认一轮
+        if self._retry_upload():
+            self._dismiss_dialogs(rounds=8)
+
+        self.upload_ok = self._upload_succeeded()
+        if self.upload_ok is True:
+            self.logger.info("跑步记录已上传成功")
+        elif self.upload_ok is False:
+            self.logger.warning("跑步记录上传失败，需要稍后在交我办里手动补传")
 
         if not self.close_on_finish:
             self.logger.info("跑步已结束（按配置保留模拟器运行）")
@@ -363,6 +393,62 @@ class RunPlan:
         self.logger.info("跑步结束，正在关闭模拟器")
         self.timer.Windows.kill_android()
         return True
+
+    # ------------------------------------------------------------- 结束后的收尾
+
+    def _restore_real_time(self) -> None:
+        """调用外部传进来的「恢复真实时间」回调。"""
+        if self.on_ended is None:
+            return
+        try:
+            self.on_ended()
+        except Exception as exc:  # noqa: BLE001 - 恢复失败也要继续走后续流程
+            self.logger.warning(f"恢复模拟器真实时间失败：{exc}")
+
+    def _dismiss_dialogs(self, rounds: int = 10) -> None:
+        """连续点掉确认/上传/完成之类的弹窗。"""
+        for _ in range(rounds):
+            if not self.timer.confirm(timeout=5):
+                break
+
+    def _retry_upload(self) -> bool:
+        """界面上出现「重新上传 / 重试」时点它。"""
+        for _ in range(3):
+            nodes = self.timer.ui_nodes()
+            for keyword in self.UPLOAD_RETRY_TEXTS:
+                center = self.timer.find_node_center_by_text(keyword, nodes)
+                if center is not None:
+                    self.logger.info(f"点击「{keyword}」重试上传")
+                    self.timer.click(*center)
+                    time.sleep(1.0)
+                    return True
+            time.sleep(1.0)
+        return False
+
+    def _upload_succeeded(self) -> bool | None:
+        """从 logcat 判断上传接口的结果。
+
+        Returns:
+            ``True`` 上传成功 / ``False`` 失败 / ``None`` 看不出来
+        """
+        pattern = f"{self.UPLOAD_API}|HTTP FAILED|SSLHandshake"
+        text = self.timer.shell_try(f'logcat -d -t 500 | grep -E "{pattern}"') or ""
+        lines = [line for line in text.splitlines() if line.strip()]
+        if not lines:
+            return None
+
+        # 找到最后一次「--> POST .../result/upload」，再看它后面的返回
+        for index in range(len(lines) - 1, -1, -1):
+            if self.UPLOAD_API in lines[index] and "-->" in lines[index]:
+                for follow in lines[index + 1 : index + 12]:
+                    if "<--" not in follow:
+                        continue
+                    if "200" in follow:
+                        return True
+                    if "FAILED" in follow or "SSL" in follow:
+                        return False
+                return None
+        return None
 
 
 __all__ = ["RunPlan", "MODES"]

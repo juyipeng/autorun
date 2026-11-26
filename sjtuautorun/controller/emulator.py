@@ -96,6 +96,10 @@ class Emulator:
         """向模拟器发送 adb shell 命令。"""
         return self.Android.shell(cmd)
 
+    def shell_try(self, cmd: str, default: str = "") -> str:
+        """执行 adb shell 命令，失败返回 ``default``（探测类命令用）。"""
+        return self.Android.shell_try(cmd, default)
+
     def get_frontend_app(self) -> str:
         """获取前台应用信息。"""
         return self.Android.get_frontend_app()
@@ -187,6 +191,14 @@ class Emulator:
     def find_node_center(self, id_suffix: str, nodes=None):
         """按 resource-id 后缀找控件，返回其中心的逻辑坐标；找不到返回 None。"""
         node = self.Android.find_node(id_suffix, nodes)
+        if node is None:
+            return None
+        pixel_x, pixel_y = node.center
+        return convert_position(pixel_x, pixel_y, self.resolution, mode="this_to_960")
+
+    def find_node_center_by_text(self, fragment: str, nodes=None):
+        """按显示文字找控件，返回其中心的逻辑坐标；找不到返回 None。"""
+        node = self.Android.find_node_by_text(fragment, nodes)
         if node is None:
             return None
         pixel_x, pixel_y = node.center

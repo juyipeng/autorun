@@ -189,6 +189,19 @@ class AndroidController:
                 return node
         return None
 
+    def find_node_by_text(
+        self, fragment: str, nodes: list[UiNode] | None = None
+    ) -> UiNode | None:
+        """按显示文字查找节点（忽略空格），例如「重新上传」。"""
+        if nodes is None:
+            nodes = self.ui_nodes()
+        target = fragment.replace(" ", "")
+        for node in nodes:
+            text = (node.text or "").replace(" ", "")
+            if text and target in text and node.visible:
+                return node
+        return None
+
     # ------------------------------------------------------------------ 手势
 
     @staticmethod

@@ -89,6 +89,7 @@ class FakeDevice:
         self.typed: list[str] = []
         self.killed = False
         self.clock = datetime.datetime(2026, 1, 1, 0, 0, 0)
+        self.clock_history: list[datetime.datetime] = []
 
     def set_stage(self, stage: str) -> None:
         if stage != self.stage:
@@ -216,6 +217,7 @@ class FakeWindowsController:
         match = re.search(r"date (\d{10}\.\d{2})", cmd)
         if match:
             DEVICE.clock = datetime.datetime.strptime(match.group(1), "%m%d%H%M%y.%S")
+            DEVICE.clock_history.append(DEVICE.clock)
             return ""
         return ""
 
@@ -280,7 +282,13 @@ def main() -> int:
 
         # ---- 结果断言 ----
         check("整场流程成功结束", len(report.succeeded) == 1, f"失败: {[o.error for o in report.failed]}")
-        check("模拟器时间被设置成跑步时段", DEVICE.clock == datetime.datetime(2026, 3, 2, 10, 30, 0), str(DEVICE.clock))
+        slot_moment = datetime.datetime(2026, 3, 2, 10, 30, 0)
+        check("模拟器时间被设置成跑步时段", slot_moment in DEVICE.clock_history, str(DEVICE.clock_history))
+        check(
+            "长按结束后把时间恢复成了真实时间",
+            DEVICE.clock != slot_moment and abs((DEVICE.clock - datetime.datetime.now()).total_seconds()) < 600,
+            str(DEVICE.clock),
+        )
         check("搜索框输入了「去跑步」", DEVICE.typed == ["去跑步"], str(DEVICE.typed))
         check("跑完按配置关闭了模拟器", DEVICE.killed)
 
