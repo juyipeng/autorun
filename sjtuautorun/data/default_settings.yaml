@@ -1,0 +1,22 @@
+# 内置默认配置：项目根目录的 settings.yaml 会逐项覆盖这里的同名项。
+emulator:
+  emulator_dir: ""        # 留空则自动从注册表推断；也可填安装目录或 dnplayer.exe
+  emulator_index: 0       # 多开器的实例编号
+  serial: ""              # 留空则按 emulator-{5554+2*index} 推断，连不上时自动尝试 127.0.0.1:5555
+  close_on_finish: true   # 每次跑完是否关闭模拟器（关闭后下次启动会自动回到真实时间）
+
+DELAY: 1.5                # 动作之间的基础延时（秒）
+PLAN_ROOT: ""             # 留空则使用包内置的 data/plans
+plan: "光体"
+
+# ========== 日志 ==========
+LOG_PATH: "log"
+log_level: "INFO"         # 排查问题时改成 DEBUG
+SHOW_ANDROID_INPUT: false # 是否打印每次点击/滑动
+
+# ========== 跑步安排（由 autorun_app 使用） ==========
+schedule:
+  weeks: []
+  semester_start: ""
+  weekdays: [0, 1, 2, 3, 4]
+  run_time: "10:30:00"

@@ -1,7 +1,8 @@
+# 光体（光明体育场）绕圈：circular 模式会一直循环这些点直到跑满 distance
 speed: [3.4, 3.6]
 mode: circular
 locating_error: 5
-distance: 4100 # 跑步距离
+distance: 4100          # 目标距离（米）
 points:
   - [121.423808, 31.021735]
   - [121.424208, 31.020826]

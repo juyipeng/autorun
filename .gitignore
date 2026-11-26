@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# 运行产物
+log/
+state.json
+*.log
+
+# 编辑器
+.idea/
+.vscode/
+*.swp
